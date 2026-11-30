@@ -206,3 +206,33 @@ This digest is live on project-matrix-dashboard-eval. The protected route
 returns OAuth 302, the direct route returns 401, and the deployed pod is
 healthy with all three containers ready. Browser acceptance remains the final
 UI gate before the GitHub milestone push.
+
+## Official Quay promotion — 2026-11-29
+
+The Project Matrix Gateway-layer evaluation artifacts were promoted from the
+live OpenShift registry to the canonical `aicatalyst` Quay namespace. These
+are the immutable release references for the current Gateway-layer milestone;
+the tag is a human-readable alias only.
+
+```text
+quay.io/aicatalyst/project-matrix-controller@sha256:64195518ca33fe6f0d02a6ad3d272cd19b30639067f67e672ed063332457cabd
+quay.io/aicatalyst/project-matrix-gatekeeper@sha256:4bd8096ed342d353cce15ae04b38a68f60480714f35fe015dbcf25948a5d7411
+quay.io/aicatalyst/project-matrix-dashboard@sha256:ae40b0d64b15d6f377fe3687b58223338a4d6ae87bf40024e1f0e2020e73945d
+quay.io/aicatalyst/project-matrix-dashboard-host@sha256:613521718598be5f145d3f769cac1bb829ce7eade262312f6dd902406ff70a5d
+quay.io/aicatalyst/project-matrix-upstream-dashboard@sha256:cd6578dbe4c516071b6bb3c2ef91fe513feb3a8b6ad5e334159beac02332526d
+```
+
+Human-readable aliases:
+
+```text
+quay.io/aicatalyst/project-matrix-controller:20261129-gateway-layer
+quay.io/aicatalyst/project-matrix-gatekeeper:20261129-gateway-layer
+quay.io/aicatalyst/project-matrix-dashboard:20261129-gateway-layer
+quay.io/aicatalyst/project-matrix-dashboard-host:20261129-gateway-layer
+quay.io/aicatalyst/project-matrix-upstream-dashboard:20261129-gateway-layer
+```
+
+The promotion preserved the live image digests; no rebuild or cluster mutation
+was performed. The upstream Dashboard artifact is recorded separately because
+it is an evaluation build. Red Hat and Open Data Hub platform images remain in
+their owning registries and are not Project Matrix release artifacts.
