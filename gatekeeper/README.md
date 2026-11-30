@@ -127,6 +127,40 @@ The production profile is the default when no profile is supplied. The
 innovation profile must be selected explicitly and represents the Preview
 toggle from the OpenShift AI Dashboard.
 
+## Dashboard-driven MaaS evidence
+
+The Dashboard controller reads an optional ConfigMap named
+`project-matrix-gatekeeper-config` from the selected project and imports its
+values into the Gatekeeper Job. The ConfigMap is not created by Project Matrix
+and may be omitted; Production remains the default. It is an explicit,
+cluster-local opt-in for the Innovation/evaluation path:
+
+```yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: project-matrix-gatekeeper-config
+data:
+  GATEKEEPER_ROUNDTRIP: "1"
+  GATEKEEPER_MCP_URL: "https://<secured-mcp-host>/mcp"
+  GATEKEEPER_OIDC_ISSUER: "https://<keycloak-host>/realms/mcp"
+  GATEKEEPER_MAAS_URL: "https://<maas-host>"
+  GATEKEEPER_MODEL: "<approved-model>"
+```
+
+Do not place bearer tokens, passwords, or Secret values in this ConfigMap.
+Those remain cluster-managed credentials. The endpoint and issuer values must
+be valid for the target cluster and the selected workflow. When the opt-in
+round trip runs, Gatekeeper publishes
+`GATEKEEPER_MAAS_VALIDATION_STATUS` in `status.env` as `validation-gate`,
+`healthy`, or `degraded`. The controller watches that evidence and promotes
+the MaaS component and demo only after a real governed MCP-to-MaaS response
+validation records `healthy`. Missing configuration remains a validation gate;
+a failed validation remains degraded.
+
+Evidence is deleted when a replacement execution is created, so a retry
+cannot inherit stale MaaS health from an earlier run.
+
 ## Upgrade-aware operation
 
 Gatekeeper supports customers that cannot schedule an OpenShift AI upgrade. The

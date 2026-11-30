@@ -136,6 +136,7 @@ REPORT="${RUN_DIR}/gatekeeper-report.md"
 STATUS_FILE="${RUN_DIR}/status.env"
 FAILURES=0
 WARNINGS=0
+GATEKEEPER_MAAS_VALIDATION_STATUS="not-checked"
 
 timestamp() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 log() { printf '[%s] %s\n' "$(timestamp)" "$*" | tee -a "${REPORT}"; }
@@ -168,6 +169,7 @@ GATEKEEPER_CATALOG_VERSION=${GATEKEEPER_CATALOG_VERSION}
 GATEKEEPER_PHASE=$1
 GATEKEEPER_FAILURES=${FAILURES}
 GATEKEEPER_WARNINGS=${WARNINGS}
+GATEKEEPER_MAAS_VALIDATION_STATUS=${GATEKEEPER_MAAS_VALIDATION_STATUS}
 EOF
 }
 
@@ -1371,18 +1373,29 @@ evaluate() {
     log "Aramock-derived conformance is disabled for this profile"
   fi
   if [[ "${GATEKEEPER_ROUNDTRIP}" != "1" ]]; then
+    GATEKEEPER_MAAS_VALIDATION_STATUS="validation-gate"
     warn "live MCP-to-MaaS evaluation not selected; set GATEKEEPER_ROUNDTRIP=1"
     log "Reference task: Summarize the current MCP gateway architecture using live cluster and memory observations."
     record_metadata evaluated
     return 0
   fi
-  [[ -n "${GATEKEEPER_MCP_URL}" ]] || { fail "GATEKEEPER_MCP_URL is required for the live round trip"; return 1; }
+  [[ -n "${GATEKEEPER_MCP_URL}" ]] || { GATEKEEPER_MAAS_VALIDATION_STATUS="degraded"; fail "GATEKEEPER_MCP_URL is required for the live round trip"; record_metadata evaluated; return 1; }
+  [[ -n "${GATEKEEPER_OIDC_ISSUER}" ]] || { GATEKEEPER_MAAS_VALIDATION_STATUS="degraded"; fail "GATEKEEPER_OIDC_ISSUER is required for the live round trip"; record_metadata evaluated; return 1; }
+  [[ -n "${GATEKEEPER_MAAS_URL}" ]] || { GATEKEEPER_MAAS_VALIDATION_STATUS="degraded"; fail "GATEKEEPER_MAAS_URL is required for the live round trip"; record_metadata evaluated; return 1; }
   log "Launching the inspectable Saudi Aramco MCP-to-MaaS round trip"
+  local roundtrip_status=0
   GATEKEEPER_MCP_URL="${GATEKEEPER_MCP_URL}" \
   MCP_KEYCLOAK_BASE_URL="${GATEKEEPER_OIDC_ISSUER%/realms/*}" \
   GATEKEEPER_MAAS_URL="${GATEKEEPER_MAAS_URL}" \
   GATEKEEPER_MODEL="${GATEKEEPER_MODEL}" \
-    bash "${ARAMCO_ROOT}/maas-mcp-roundtrip/run.sh" | tee -a "${REPORT}"
+    bash "${ARAMCO_ROOT}/maas-mcp-roundtrip/run.sh" | tee -a "${REPORT}" || roundtrip_status=$?
+  if (( roundtrip_status != 0 )); then
+    GATEKEEPER_MAAS_VALIDATION_STATUS="degraded"
+    fail "live MCP-to-MaaS reference evaluation failed with exit code ${roundtrip_status}"
+    record_metadata evaluated
+    return 1
+  fi
+  GATEKEEPER_MAAS_VALIDATION_STATUS="healthy"
   pass "live MCP-to-MaaS reference evaluation completed"
   record_metadata evaluated
 }

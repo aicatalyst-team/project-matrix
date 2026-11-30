@@ -12,10 +12,10 @@ import (
 )
 
 const (
-	LayerLabel       = "project-matrix.redhat.com/layer"
-	CodeNameLabel    = "project-matrix.redhat.com/code-name"
-	DeploymentLabel  = "project-matrix.redhat.com/layer-deployment"
-	ExecutorLabel    = "project-matrix.redhat.com/executor"
+	LayerLabel         = "project-matrix.redhat.com/layer"
+	CodeNameLabel      = "project-matrix.redhat.com/code-name"
+	DeploymentLabel    = "project-matrix.redhat.com/layer-deployment"
+	ExecutorLabel      = "project-matrix.redhat.com/executor"
 	GatekeeperExecutor = "gatekeeper"
 )
 
@@ -31,10 +31,10 @@ func GatekeeperJob(deployment *matrixv1alpha1.LayerDeployment, image string) *ba
 	}
 
 	labelsForJob := labels.Set{
-		LayerLabel:                      deployment.Spec.Layer,
-		CodeNameLabel:                   deployment.Spec.CodeName,
-		DeploymentLabel:                 deployment.Name,
-		ExecutorLabel:                   GatekeeperExecutor,
+		LayerLabel:                       deployment.Spec.Layer,
+		CodeNameLabel:                    deployment.Spec.CodeName,
+		DeploymentLabel:                  deployment.Name,
+		ExecutorLabel:                    GatekeeperExecutor,
 		"project-matrix.redhat.com/mode": deployment.Spec.Mode,
 	}
 	annotationsForJob := map[string]string{}
@@ -99,6 +99,12 @@ func GatekeeperJob(deployment *matrixv1alpha1.LayerDeployment, image string) *ba
 						Command:         []string{"/opt/project-matrix/bin/run-gatekeeper"},
 						Args:            args,
 						Env:             env,
+						EnvFrom: []corev1.EnvFromSource{{
+							ConfigMapRef: &corev1.ConfigMapEnvSource{
+								LocalObjectReference: corev1.LocalObjectReference{Name: "project-matrix-gatekeeper-config"},
+								Optional:             boolptr(true),
+							},
+						}},
 						Resources: corev1.ResourceRequirements{
 							Requests: corev1.ResourceList{
 								corev1.ResourceCPU:    resourceQuantity("10m"),
@@ -122,6 +128,8 @@ func GatekeeperJob(deployment *matrixv1alpha1.LayerDeployment, image string) *ba
 }
 
 func int64ptr(value int64) *int64 { return &value }
+
+func boolptr(value bool) *bool { return &value }
 
 func resourceQuantity(value string) resource.Quantity {
 	return resource.MustParse(value)

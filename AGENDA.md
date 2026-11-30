@@ -140,7 +140,8 @@ immutable evaluation images.
 - [x] Add the Gateway post-install demo-use-case contract and AI Hub rendering for authenticated MCP federation, governed MaaS response, and troubleshooting evidence.
 - [x] Add the portable namespace-scoped evaluator RBAC bootstrap required by the AI Hub SubjectAccessReview; verify the live evaluator can create MCPServer resources without cluster-admin.
 - [x] Make the AI Hub installer refresh-resilient and cluster-truthful; keep the active modal authoritative, require terminal readiness before handoff, and mark the completed deployment as `New install`.
-- [ ] Implement the MaaS Gateway validation/execution adapter and promote its demo from Validation gate to Healthy only after real governed model-response evidence passes.
+- [x] Implement the MaaS Gateway validation/execution evidence adapter and fail-closed status promotion; the live governed model-response run is still required to promote MaaS to Healthy.
+- [ ] Run the opt-in governed MCP-to-MaaS validation on a cluster-valid configuration and promote the MaaS component/demo gate only after evidence records `healthy`.
 - [ ] Triage the combined Dashboard host dependency audit findings before calling the host release production-grade.
 - [ ] Add the next horizontal layer adapter after Gatekeeper contracts are accepted.
 

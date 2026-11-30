@@ -147,7 +147,7 @@ func TestReconcileBlocksCompetingActiveLayerOwners(t *testing.T) {
 }
 
 func TestGatewayStatusExposesComponentGatesAndDemoUseCases(t *testing.T) {
-	components := gatewayComponents("Ready")
+	components := gatewayComponents("Ready", gatewayEvidence{})
 	if len(components) != 4 {
 		t.Fatalf("component count = %d, want 4", len(components))
 	}
@@ -158,7 +158,7 @@ func TestGatewayStatusExposesComponentGatesAndDemoUseCases(t *testing.T) {
 		t.Fatalf("MaaS component = %#v, want Validation gate", components[1])
 	}
 
-	useCases := gatewayDemoUseCases("Ready")
+	useCases := gatewayDemoUseCases("Ready", gatewayEvidence{})
 	if len(useCases) != 3 {
 		t.Fatalf("demo use-case count = %d, want 3", len(useCases))
 	}
@@ -167,5 +167,23 @@ func TestGatewayStatusExposesComponentGatesAndDemoUseCases(t *testing.T) {
 	}
 	if useCases[1].Status != "Validation gate" {
 		t.Fatalf("MaaS demo status = %q, want Validation gate", useCases[1].Status)
+	}
+}
+
+func TestGatewayStatusPromotesMaaSOnlyFromEvidence(t *testing.T) {
+	components := gatewayComponents("Ready", gatewayEvidence{MaaSValidationStatus: "healthy"})
+	if components[1].Status != "Healthy" {
+		t.Fatalf("MaaS component = %#v, want Healthy", components[1])
+	}
+	useCases := gatewayDemoUseCases("Ready", gatewayEvidence{MaaSValidationStatus: "healthy"})
+	if useCases[1].Status != "Healthy" {
+		t.Fatalf("MaaS demo status = %q, want Healthy", useCases[1].Status)
+	}
+}
+
+func TestParseStatusValue(t *testing.T) {
+	contents := "GATEKEEPER_PHASE=evaluated\nGATEKEEPER_MAAS_VALIDATION_STATUS=healthy\n"
+	if got := parseStatusValue(contents, "GATEKEEPER_MAAS_VALIDATION_STATUS"); got != "healthy" {
+		t.Fatalf("status = %q, want healthy", got)
 	}
 }

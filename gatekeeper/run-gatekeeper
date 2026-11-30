@@ -42,7 +42,7 @@ publish_evidence() {
   run_dir="$(find "${root}" -mindepth 1 -maxdepth 1 -type d -print 2>/dev/null | sort | tail -1)"
   [[ -n "${run_dir}" && -d "${run_dir}" ]] || return 0
 
-  local -a files=("${run_dir}/report.md" "${run_dir}/status.env")
+  local -a files=("${run_dir}/gatekeeper-report.md" "${run_dir}/status.env")
   [[ -f "${run_dir}/cluster-diagnostics.txt" ]] && files+=("${run_dir}/cluster-diagnostics.txt")
   oc create configmap "${configmap}" -n "${namespace}" \
     "${files[@]/#/--from-file=}" \

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"strings"
 	"time"
 
 	matrixv1alpha1 "github.com/redhat-ai/project-matrix/controller/api/v1alpha1"
@@ -19,6 +20,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
@@ -32,6 +34,10 @@ const (
 type LayerDeploymentReconciler struct {
 	client.Client
 	GatekeeperExecutorImage string
+}
+
+type gatewayEvidence struct {
+	MaaSValidationStatus string
 }
 
 func (r *LayerDeploymentReconciler) Reconcile(ctx context.Context, request reconcile.Request) (reconcile.Result, error) {
@@ -64,6 +70,14 @@ func (r *LayerDeploymentReconciler) Reconcile(ctx context.Context, request recon
 		}
 		computed = executionState(computed, job, created)
 	}
+	evidence := gatewayEvidence{}
+	if deployment.Spec.Layer == "Gateway" && computed.Phase == "Ready" {
+		var err error
+		evidence, err = r.gatewayEvidence(ctx, &deployment)
+		if err != nil {
+			return reconcile.Result{}, err
+		}
+	}
 	if err := r.persistPlan(ctx, &deployment, computed); err != nil {
 		return reconcile.Result{}, err
 	}
@@ -82,8 +96,8 @@ func (r *LayerDeploymentReconciler) Reconcile(ctx context.Context, request recon
 		SupportBoundary: computed.SupportBoundary,
 	}
 	if deployment.Spec.Layer == "Gateway" {
-		deployment.Status.Components = gatewayComponents(computed.Phase)
-		deployment.Status.DemoUseCases = gatewayDemoUseCases(computed.Phase)
+		deployment.Status.Components = gatewayComponents(computed.Phase, evidence)
+		deployment.Status.DemoUseCases = gatewayDemoUseCases(computed.Phase, evidence)
 	}
 	if !reflect.DeepEqual(original.Status, deployment.Status) {
 		if err := r.Status().Patch(ctx, &deployment, client.MergeFrom(original)); err != nil {
@@ -92,6 +106,30 @@ func (r *LayerDeploymentReconciler) Reconcile(ctx context.Context, request recon
 	}
 
 	return reconcile.Result{}, nil
+}
+
+func (r *LayerDeploymentReconciler) gatewayEvidence(ctx context.Context, deployment *matrixv1alpha1.LayerDeployment) (gatewayEvidence, error) {
+	result := gatewayEvidence{}
+	evidence := &corev1.ConfigMap{}
+	key := types.NamespacedName{Name: evidenceConfigMapPrefix + deployment.Name, Namespace: deployment.Namespace}
+	if err := r.Get(ctx, key, evidence); err != nil {
+		if apierrors.IsNotFound(err) {
+			return result, nil
+		}
+		return result, err
+	}
+	result.MaaSValidationStatus = strings.TrimSpace(parseStatusValue(evidence.Data["status.env"], "GATEKEEPER_MAAS_VALIDATION_STATUS"))
+	return result, nil
+}
+
+func parseStatusValue(contents, name string) string {
+	for _, line := range strings.Split(contents, "\n") {
+		key, value, ok := strings.Cut(line, "=")
+		if ok && strings.TrimSpace(key) == name {
+			return strings.TrimSpace(value)
+		}
+	}
+	return ""
 }
 
 func (r *LayerDeploymentReconciler) ensureGatekeeperJob(ctx context.Context, deployment *matrixv1alpha1.LayerDeployment) (*batchv1.Job, bool, error) {
@@ -104,6 +142,16 @@ func (r *LayerDeploymentReconciler) ensureGatekeeperJob(ctx context.Context, dep
 	key := types.NamespacedName{Name: desired.Name, Namespace: desired.Namespace}
 	if err := r.Get(ctx, key, existing); err != nil {
 		if !apierrors.IsNotFound(err) {
+			return nil, false, err
+		}
+		// Evidence belongs to one execution. Remove the prior run before the
+		// replacement Job is created so a retry cannot briefly report stale
+		// MaaS health while the new run is still in progress.
+		evidence := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
+			Name:      evidenceConfigMapPrefix + deployment.Name,
+			Namespace: deployment.Namespace,
+		}}
+		if err := r.Delete(ctx, evidence); err != nil && !apierrors.IsNotFound(err) {
 			return nil, false, err
 		}
 		if err := r.Create(ctx, desired); err != nil {
@@ -166,7 +214,7 @@ func executionState(computed plan.Plan, job *batchv1.Job, created bool) plan.Pla
 	return computed
 }
 
-func gatewayComponents(phase string) []matrixv1alpha1.LayerComponentStatus {
+func gatewayComponents(phase string, evidence gatewayEvidence) []matrixv1alpha1.LayerComponentStatus {
 	status := "Not installed"
 	if phase == "Installing" || phase == "Preflighting" {
 		status = "Installing"
@@ -182,6 +230,14 @@ func gatewayComponents(phase string) []matrixv1alpha1.LayerComponentStatus {
 		for index := 1; index < len(components); index++ {
 			components[index].Status = "Validation gate"
 		}
+		switch evidence.MaaSValidationStatus {
+		case "healthy":
+			components[1].Status = "Healthy"
+			components[1].Detail = "The live governed MCP-to-MaaS response validation passed."
+		case "degraded":
+			components[1].Status = "Degraded"
+			components[1].Detail = "The live governed MCP-to-MaaS response validation failed; inspect Gatekeeper evidence before retrying."
+		}
 	}
 	if phase == "Degraded" || phase == "Blocked" {
 		components[0].Status = "Not installed"
@@ -189,14 +245,23 @@ func gatewayComponents(phase string) []matrixv1alpha1.LayerComponentStatus {
 	return components
 }
 
-func gatewayDemoUseCases(phase string) []matrixv1alpha1.DemoUseCaseStatus {
+func gatewayDemoUseCases(phase string, evidence gatewayEvidence) []matrixv1alpha1.DemoUseCaseStatus {
 	firstStatus := "Not checked"
 	if phase == "Installing" || phase == "Preflighting" {
 		firstStatus = "Installing"
 	}
+	maasStatus := "Validation gate"
+	maasDetail := "Connect an agent workflow to MaaS and show the governed model response as the Gateway-layer round trip."
+	if phase == "Ready" && evidence.MaaSValidationStatus == "healthy" {
+		maasStatus = "Healthy"
+		maasDetail = "The live governed MCP-to-MaaS response passed; use the evidence report to repeat the demonstration."
+	} else if phase == "Ready" && evidence.MaaSValidationStatus == "degraded" {
+		maasStatus = "Degraded"
+		maasDetail = "The governed MCP-to-MaaS response validation failed; inspect the evidence report before retrying."
+	}
 	return []matrixv1alpha1.DemoUseCaseStatus{
 		{Name: "Authenticated MCP tool federation", Status: firstStatus, Detail: "Demonstrate initialize, tools/list, and an approved non-destructive tools/call through MCP Gateway.", ActionLabel: "Go to MCP catalog", ActionHref: "/ai-hub/mcp-servers/catalog"},
-		{Name: "Governed model response through MaaS", Status: "Validation gate", Detail: "Connect an agent workflow to MaaS and show the governed model response as the Gateway-layer round trip."},
+		{Name: "Governed model response through MaaS", Status: maasStatus, Detail: maasDetail},
 		{Name: "Policy and exposure troubleshooting", Status: "Not checked", Detail: "Use the generated evidence to explain identity, TLS, routing, quota, and conformance behavior without hidden assumptions."},
 	}
 }
@@ -261,5 +326,12 @@ func (r *LayerDeploymentReconciler) SetupWithManager(manager manager.Manager) er
 	return builder.ControllerManagedBy(manager).
 		For(&matrixv1alpha1.LayerDeployment{}).
 		Owns(&batchv1.Job{}).
+		Watches(&corev1.ConfigMap{}, handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, object client.Object) []reconcile.Request {
+			labels := object.GetLabels()
+			if labels["project-matrix.redhat.com/evidence"] != "true" || labels[adapter.DeploymentLabel] == "" {
+				return nil
+			}
+			return []reconcile.Request{{NamespacedName: types.NamespacedName{Namespace: object.GetNamespace(), Name: labels[adapter.DeploymentLabel]}}}
+		})).
 		Complete(r)
 }
